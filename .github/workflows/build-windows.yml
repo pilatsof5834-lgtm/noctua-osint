@@ -1,0 +1,56 @@
+
+name: Build Noctua for Windows
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Extract project archive
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem -Path . -Filter "*.zip" -File | Where-Object { $_.Name -like "noctua_osint_github_build*" } | Select-Object -First 1
+          if (-not $archive) { throw "Project ZIP not found." }
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath "_src" -Force
+          $entry = Get-ChildItem -Path "_src" -Filter "run.py" -File -Recurse | Select-Object -First 1
+          if (-not $entry) { throw "run.py not found in archive." }
+          $project = $entry.Directory.FullName
+          if (-not (Test-Path (Join-Path $project "requirements.txt"))) { throw "requirements.txt not found." }
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r "$env:PROJECT_DIR\requirements.txt"
+          python -m pip install pyinstaller
+
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          Set-Location "$env:PROJECT_DIR"
+          pyinstaller --noconfirm --clean --onefile --windowed --name Noctua --collect-all PySide6 --collect-all httpx --collect-all socksio --collect-all bs4 run.py
+          Copy-Item "dist\Noctua.exe" "$env:GITHUB_WORKSPACE\Noctua.exe"
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noctua-Windows-x64
+          path: Noctua.exe
+          if-no-files-found: error
+          retention-days: 14
